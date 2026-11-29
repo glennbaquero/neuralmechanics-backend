@@ -4,13 +4,13 @@ import { calculateAge } from '../lib/validation.js';
 const patients = new Map();
 
 const sortVisitsDesc = (visits) =>
-  [...visits].reverse().sort((a, b) => b.timestamp.localeCompare(a.timestamp));
+  [...visits].reverse().sort((first, second) => second.timestamp.localeCompare(first.timestamp));
 
 function toPatientDto(patient) {
   return {
     ...structuredClone(patient),
     age: calculateAge(patient.dateOfBirth),
-    visits: sortVisitsDesc(patient.visits).map((v) => structuredClone(v)),
+    visits: sortVisitsDesc(patient.visits).map((visit) => structuredClone(visit)),
   };
 }
 
@@ -40,13 +40,25 @@ export function createPatient({ firstName, lastName, dateOfBirth }) {
 
 export function listPatients() {
   return [...patients.values()]
-    .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+    .sort((first, second) => second.createdAt.localeCompare(first.createdAt))
     .map(toPatientSummary);
 }
 
 export function getPatient(patientId) {
   const patient = patients.get(patientId);
   return patient ? toPatientDto(patient) : null;
+}
+
+export function addVisit(patientId, vitals) {
+  const patient = patients.get(patientId);
+  if (!patient) return null;
+  const visit = {
+    visitId: randomUUID(),
+    timestamp: new Date().toISOString(),
+    ...vitals,
+  };
+  patient.visits.push(visit);
+  return structuredClone(visit);
 }
 
 export function clearPatients() {
