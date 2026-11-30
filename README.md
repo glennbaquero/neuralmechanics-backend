@@ -301,3 +301,25 @@ The score is rounded to 2 decimal places to remove floating point noise. Example
 ---
 
 ## Improvements if Given More Time
+
+1. Everything is stored in an in-memory `Map` in `src/services/patientStore.js`, so the data is
+   gone whenever the server restarts. I would move it to MongoDB with Mongoose schemas and keep
+   the same store functions, so the routes don't need to change. Visits would go in their own
+   collection with a `patientId` reference instead of being embedded in the patient document,
+   so a patient with many visits doesn't grow one huge document, and a
+   `{ patientId: 1, timestamp: -1 }` index would keep the newest-first visit list fast.
+2. None of the endpoints are protected right now, which isn't acceptable for health data. I
+   would add login with JWT, doctor and nurse roles, a record of who entered each visit, rate
+   limiting on login, and `helmet` for the security headers.
+3. The validators in `src/lib/validation.js` are written by hand. I would replace them with Zod
+   schemas shared with the frontend and generate a Swagger page from the same schemas, so the
+   API docs can't drift from the code. Moving the backend to TypeScript would go well with
+   this.
+4. Patients and visits can only be created. I would add update and delete endpoints, using soft
+   deletes and keeping a change history, since medical records shouldn't just disappear. The
+   patient list would also need pagination and search once it gets long.
+5. The risk formula is the demo one from the brief. A real version should use a validated score
+   such as Framingham with more inputs (cholesterol, smoking, diabetes), and save each
+   assessment to the patient's record.
+6. For running it in production I would add structured logs with request IDs, a Dockerfile, and
+   a GitHub Actions workflow that runs the tests on every pull request.
