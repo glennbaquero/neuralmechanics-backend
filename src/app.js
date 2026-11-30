@@ -2,6 +2,7 @@ import cors from 'cors';
 import express from 'express';
 import { HttpError } from './lib/errors.js';
 import patientsRouter from './routes/patients.js';
+import riskAssessmentRouter from './routes/riskAssessment.js';
 
 export function createApp({ corsOrigin = process.env.CORS_ORIGIN } = {}) {
   const app = express();
@@ -12,6 +13,7 @@ export function createApp({ corsOrigin = process.env.CORS_ORIGIN } = {}) {
 
   app.get('/api/v1/health', (req, res) => res.json({ status: 'ok' }));
   app.use('/api/v1/patients', patientsRouter);
+  app.use('/api/v1/risk-assessment', riskAssessmentRouter);
 
   app.use((req, res) => {
     res.status(404).json({

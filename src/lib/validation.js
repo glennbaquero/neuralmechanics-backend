@@ -160,3 +160,20 @@ export function validateVitals(body) {
 
   return { value: { heartRate, bloodPressure, temperature, notes }, errors };
 }
+
+export function validateRiskInput(body) {
+  if (!isPlainObject(body)) {
+    return { errors: [{ field: 'body', message: 'Request body must be a JSON object' }] };
+  }
+  const errors = [];
+  const age = requireNumber(errors, 'age', body.age, {
+    label: 'Age', min: 0, max: MAX_AGE_YEARS, unit: 'years',
+  });
+  const systolicBloodPressure = requireNumber(
+    errors,
+    'systolicBloodPressure',
+    body.systolicBloodPressure,
+    { label: 'Systolic blood pressure', min: 50, max: 300, unit: 'mmHg' },
+  );
+  return { value: { age, systolicBloodPressure }, errors };
+}
