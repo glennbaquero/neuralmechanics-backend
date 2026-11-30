@@ -1,0 +1,303 @@
+# Patient Vitals API (Backend)
+
+REST API for the Patient Vitals Tracking System, built with **Node.js** and **Express 5**.
+Data is stored in memory (no database required).
+
+```
+backend/
+├── api/index.js                Vercel serverless entry (exports the Express app)
+├── vercel.json                 Routes every request to api/index.js on Vercel
+├── src/
+│   ├── app.js                  Express app, routers and central error handler
+│   ├── server.js               Entry point (PORT, default 4000)
+│   ├── lib/
+│   │   ├── errors.js           HttpError, badRequest, notFound
+│   │   └── validation.js       Patient, vitals and risk input validation
+│   ├── routes/
+│   │   ├── patients.js         /patients and /patients/:patientId/visits
+│   │   └── riskAssessment.js   /risk-assessment
+│   └── services/
+│       ├── patientStore.js     In-memory patient and visit storage
+│       └── riskModel.js        Cardiovascular risk score model
+└── test/                       API and unit tests (node:test)
+```
+
+---
+
+## How to Run the Application
+
+### Prerequisites
+
+- **Node.js 18.18 or newer** (Node 22 LTS recommended). Check with `node -v`.
+- npm (comes with Node.js)
+
+### Install and start
+
+```bash
+cd backend
+npm install
+npm run dev
+```
+
+The API runs at **http://localhost:4000/api/v1**. Check it is up:
+
+```bash
+curl http://localhost:4000/api/v1/health
+# {"status":"ok"}
+```
+
+### Scripts
+
+| Command       | Description                                  |
+| ------------- | -------------------------------------------- |
+| `npm run dev` | Start the API and restart on file changes    |
+| `npm start`   | Start the API                                |
+| `npm test`    | Run the 36 API and risk model tests          |
+
+### Configuration (optional)
+
+| Variable      | Default   | Purpose                                 |
+| ------------- | --------- | --------------------------------------- |
+| `PORT`        | `4000`    | Port the API listens on                 |
+| `CORS_ORIGIN` | allow all | Comma-separated list of allowed origins |
+
+See `.env.example`.
+
+> Data is kept **in memory**. Restarting the API clears all patients and visits.
+
+---
+
+## API Routes Documentation
+
+Base URL: `http://localhost:4000/api/v1`. Requests and responses are JSON.
+
+### Summary
+
+| Method | Path                           | Description                           | Success | Errors     |
+| ------ | ------------------------------ | ------------------------------------- | ------- | ---------- |
+| GET    | `/health`                      | Health check                          | 200     |            |
+| POST   | `/patients`                    | Create a patient record               | 201     | 400        |
+| GET    | `/patients`                    | List patients (summaries)             | 200     |            |
+| GET    | `/patients/:patientId`         | View a patient's full record          | 200     | 404        |
+| POST   | `/patients/:patientId/visits`  | Add visit vitals to a patient         | 201     | 400, 404   |
+| GET    | `/patients/:patientId/visits`  | List a patient's visits               | 200     | 404        |
+| POST   | `/risk-assessment`             | Calculate cardiovascular risk         | 200     | 400        |
+
+### Error responses
+
+All errors share one shape. `details` is present on validation errors and lists every invalid
+field:
+
+```json
+{
+  "error": "Bad Request",
+  "message": "Validation failed",
+  "details": [
+    { "field": "heartRate", "message": "Heart rate must be between 20 and 250 bpm" },
+    { "field": "bloodPressure", "message": "Systolic pressure must be greater than diastolic pressure" }
+  ]
+}
+```
+
+| Status | Meaning                                                     |
+| ------ | ----------------------------------------------------------- |
+| 400    | Validation failed, malformed JSON, or body is not an object |
+| 404    | Patient or route not found                                  |
+| 413    | Request body larger than 10 kB                              |
+| 500    | Unexpected server error                                     |
+
+---
+
+### `POST /patients` - Create a patient record
+
+**Request body**
+
+| Field         | Type   | Required | Rules                                                            |
+| ------------- | ------ | -------- | ---------------------------------------------------------------- |
+| `firstName`   | string | yes      | Trimmed, 1 to 100 characters                                     |
+| `lastName`    | string | yes      | Trimmed, 1 to 100 characters                                     |
+| `dateOfBirth` | string | yes      | Real calendar date `YYYY-MM-DD`, not in the future, age up to 130 |
+
+```json
+{ "firstName": "Maria", "lastName": "Santos", "dateOfBirth": "1958-04-02" }
+```
+
+**201 Created** with a `Location: /api/v1/patients/:patientId` header. `patientId` is generated by
+the server (a `patientId` sent by the client is ignored), `visits` starts empty, and `age` is
+calculated from `dateOfBirth`.
+
+```json
+{
+  "patientId": "3306ba98-1087-47ce-9fb3-7b78ff994951",
+  "firstName": "Maria",
+  "lastName": "Santos",
+  "dateOfBirth": "1958-04-02",
+  "createdAt": "2026-11-30T03:35:00.000Z",
+  "visits": [],
+  "age": 68
+}
+```
+
+**400 Bad Request** when a field is missing or invalid (for example `"dateOfBirth": "2023-02-30"`).
+
+---
+
+### `GET /patients` - List patients
+
+**200 OK**. Newest patient first. Each item is a summary without the visits array.
+
+```json
+[
+  {
+    "patientId": "3306ba98-1087-47ce-9fb3-7b78ff994951",
+    "firstName": "Maria",
+    "lastName": "Santos",
+    "dateOfBirth": "1958-04-02",
+    "createdAt": "2026-11-30T03:35:00.000Z",
+    "age": 68,
+    "visitCount": 2,
+    "lastVisitAt": "2026-11-30T03:40:00.000Z"
+  }
+]
+```
+
+---
+
+### `GET /patients/:patientId` - View a patient record
+
+**200 OK**. Same shape as the create response, with `visits` sorted by `timestamp` in
+**descending order** (most recent first).
+
+```json
+{
+  "patientId": "3306ba98-1087-47ce-9fb3-7b78ff994951",
+  "firstName": "Maria",
+  "lastName": "Santos",
+  "dateOfBirth": "1958-04-02",
+  "createdAt": "2026-11-30T03:35:00.000Z",
+  "visits": [
+    {
+      "visitId": "b1d7c0de-4c55-4f6a-9a0e-2f1f3c1e9a10",
+      "timestamp": "2026-11-30T03:40:00.000Z",
+      "heartRate": 112,
+      "bloodPressure": { "systolic": 152, "diastolic": 96 },
+      "temperature": 38.4,
+      "notes": "Fever, elevated pressure"
+    },
+    {
+      "visitId": "8597173c-4f11-470f-b6d7-173135d1578c",
+      "timestamp": "2026-11-30T03:36:00.000Z",
+      "heartRate": 72,
+      "bloodPressure": { "systolic": 118, "diastolic": 76 },
+      "temperature": 36.6,
+      "notes": "Routine check-up"
+    }
+  ],
+  "age": 68
+}
+```
+
+**404 Not Found** when no patient has that ID.
+
+---
+
+### `POST /patients/:patientId/visits` - Add visit vitals
+
+**Request body**
+
+| Field                     | Type    | Required | Rules                                       |
+| ------------------------- | ------- | -------- | ------------------------------------------- |
+| `heartRate`               | integer | yes      | 20 to 250 bpm                               |
+| `bloodPressure.systolic`  | integer | yes      | 50 to 300 mmHg, greater than diastolic      |
+| `bloodPressure.diastolic` | integer | yes      | 20 to 200 mmHg                              |
+| `temperature`             | number  | yes      | 30 to 45 °C                                 |
+| `notes`                   | string  | no       | Up to 1000 characters; blank is stored as `null` |
+
+Values must be JSON numbers; numeric strings such as `"72"` are rejected.
+
+```json
+{
+  "heartRate": 72,
+  "bloodPressure": { "systolic": 118, "diastolic": 76 },
+  "temperature": 36.6,
+  "notes": "Routine check-up"
+}
+```
+
+**201 Created**. `visitId` and `timestamp` are generated by the server when the request is
+received (a `timestamp` sent by the client is ignored).
+
+```json
+{
+  "visitId": "8597173c-4f11-470f-b6d7-173135d1578c",
+  "timestamp": "2026-11-30T03:36:00.000Z",
+  "heartRate": 72,
+  "bloodPressure": { "systolic": 118, "diastolic": 76 },
+  "temperature": 36.6,
+  "notes": "Routine check-up"
+}
+```
+
+**404 Not Found** when the patient does not exist (checked before the body is validated).
+**400 Bad Request** when a vital is missing, has the wrong type or is out of range.
+
+---
+
+### `GET /patients/:patientId/visits` - List visits
+
+**200 OK** with the patient's visits, most recent first (same visit shape as above).
+**404 Not Found** when the patient does not exist.
+
+---
+
+### `POST /risk-assessment` - Cardiovascular risk assessment
+
+**Request body**
+
+| Field                   | Type   | Required | Rules           |
+| ----------------------- | ------ | -------- | --------------- |
+| `age`                   | number | yes      | 0 to 130 years  |
+| `systolicBloodPressure` | number | yes      | 50 to 300 mmHg  |
+
+```json
+{ "age": 70, "systolicBloodPressure": 160 }
+```
+
+**200 OK**
+
+```json
+{
+  "riskScore": 53,
+  "riskLevel": "High Risk",
+  "input": { "age": 70, "systolicBloodPressure": 160 }
+}
+```
+
+**400 Bad Request** when an input is missing or out of range.
+
+**Model (for demo purposes only).** A simple linear model, implemented in
+[`backend/src/services/riskModel.js`](src/services/riskModel.js):
+
+```
+RISK SCORE = (V_1 * C_1) + (V_2 * C_2) + C_0
+           = (age * 0.5) + (systolicBloodPressure * 0.3) + (-30)
+```
+
+| Constant | Value | Applies to                |
+| -------- | ----- | ------------------------- |
+| `C_1`    | 0.5   | `age` (years)             |
+| `C_2`    | 0.3   | `systolicBloodPressure` (mmHg) |
+| `C_0`    | -30   | intercept                 |
+
+| Risk score | Risk level |
+| ---------- | ---------- |
+| 50 or more | High Risk  |
+| below 50   | Low Risk   |
+
+The score is rounded to 2 decimal places to remove floating point noise. Examples:
+30 years / 120 mmHg gives 21 (Low Risk), 55 years / 140 mmHg gives 39.5 (Low Risk),
+70 years / 160 mmHg gives 53 (High Risk).
+
+---
+
+## Improvements if Given More Time
